@@ -1,5 +1,4 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
-import { supabase } from "./supabase";
+import { API_URL } from "./api";
 
 export type WordLang = "tr" | "en";
 
@@ -8,12 +7,19 @@ const BATCH_SIZE = 800;
 /** How long "start" may wait for a batch before falling back to the bundled word list. */
 const WAIT_MS = 1500;
 
-/** Random words from the database dictionary, or null when unavailable. */
-export async function fetchTestWords(lang: WordLang, count = BATCH_SIZE, client: SupabaseClient | null = supabase): Promise<string[] | null> {
-  if (!client) return null;
+/** Random words from the backend dictionary, or null when unavailable. */
+export async function fetchTestWords(
+  lang: WordLang,
+  count = BATCH_SIZE,
+  baseUrl: string | null = API_URL,
+  fetcher: typeof fetch = fetch,
+): Promise<string[] | null> {
+  if (!baseUrl) return null;
   try {
-    const { data, error } = await client.rpc("random_words", { p_lang: lang, p_count: count });
-    if (error || !Array.isArray(data) || data.length === 0) return null;
+    const res = await fetcher(`${baseUrl}/api/words/random?lang=${encodeURIComponent(lang)}&count=${count}`);
+    if (!res.ok) return null;
+    const data: unknown = await res.json();
+    if (!Array.isArray(data) || data.length === 0) return null;
     return data as string[];
   } catch {
     return null;

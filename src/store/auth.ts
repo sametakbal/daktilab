@@ -1,73 +1,127 @@
 import { createRoot, createSignal } from "solid-js";
-import type { Session, User } from "@supabase/supabase-js";
-import { supabase } from "../lib/supabase";
+import { API_URL, apiRequest, getTokens, oauthUrl, onTokensCleared, setTokens, type Tokens } from "../lib/api";
 
 export interface Profile {
-    id: string;
-    username: string;
+  id: string;
+  username: string;
+}
+
+export interface AuthUser {
+  id: string;
+  email: string | null;
+}
+
+interface MeResponse {
+  id: string;
+  email: string | null;
+  profile: Profile | null;
 }
 
 function createAuthStore() {
-    const [session, setSession] = createSignal<Session | null>(null);
-    const [profile, setProfile] = createSignal<Profile | null>(null);
-    const [ready, setReady] = createSignal(!supabase);
+  const [user, setUser] = createSignal<AuthUser | null>(null);
+  const [profile, setProfile] = createSignal<Profile | null>(null);
+  const [ready, setReady] = createSignal(!API_URL || !getTokens());
 
-    async function loadProfile(userId: string) {
-        if (!supabase) return;
-        const { data } = await supabase.from("profiles").select("id, username").eq("id", userId).maybeSingle();
-        setProfile(data ?? null);
+  onTokensCleared(() => {
+    setUser(null);
+    setProfile(null);
+  });
+
+  async function loadMe(): Promise<void> {
+    if (!API_URL || !getTokens()) {
+      setUser(null);
+      setProfile(null);
+      return;
     }
-
-    if (supabase) {
-        supabase.auth.getSession().then(({ data }) => {
-            setSession(data.session);
-            setReady(true);
-            if (data.session) loadProfile(data.session.user.id);
-        });
-        supabase.auth.onAuthStateChange((_event, s) => {
-            setSession(s);
-            if (s) loadProfile(s.user.id);
-            else setProfile(null);
-        });
+    try {
+      const me = await apiRequest<MeResponse>("/api/me", { auth: true });
+      setUser({ id: me.id, email: me.email });
+      setProfile(me.profile);
+    } catch {
+      setUser(null);
+      setProfile(null);
     }
+  }
 
-    const user = (): User | null => session()?.user ?? null;
+  if (API_URL && getTokens()) {
+    void loadMe().finally(() => setReady(true));
+  }
 
-    async function signUpWithPassword(email: string, password: string): Promise<void> {
-        if (!supabase) throw new Error("Supabase is not configured");
-        const { error } = await supabase.auth.signUp({ email, password });
-        if (error) throw error;
+  async function signUpWithPassword(email: string, password: string): Promise<void> {
+    const tokens = await apiRequest<Tokens>("/api/auth/signup", { method: "POST", body: { email, password } });
+    setTokens(tokens);
+    await loadMe();
+  }
+
+  async function signInWithPassword(email: string, password: string): Promise<void> {
+    const tokens = await apiRequest<Tokens>("/api/auth/signin", { method: "POST", body: { email, password } });
+    setTokens(tokens);
+    await loadMe();
+  }
+
+  async function exchangeOAuthCode(code: string): Promise<void> {
+    const tokens = await apiRequest<Tokens>("/api/auth/exchange", { method: "POST", body: { code } });
+    setTokens(tokens);
+    await loadMe();
+  }
+
+  async function fetchProviders(): Promise<string[]> {
+    if (!API_URL) return [];
+    try {
+      const res = await apiRequest<{ providers: string[] }>("/api/auth/providers");
+      return Array.isArray(res.providers) ? res.providers : [];
+    } catch {
+      return [];
     }
+  }
 
-    async function signInWithPassword(email: string, password: string): Promise<void> {
-        if (!supabase) throw new Error("Supabase is not configured");
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
+  function signInWithOAuth(provider: string): void {
+    window.location.assign(oauthUrl(provider));
+  }
+
+  async function signOut(): Promise<void> {
+    const refreshToken = getTokens()?.refreshToken;
+    setTokens(null);
+    setUser(null);
+    setProfile(null);
+    if (API_URL && refreshToken) {
+      try {
+        await apiRequest<void>("/api/auth/signout", { method: "POST", body: { refreshToken } });
+      } catch {
+        // local session is already cleared
+      }
     }
+  }
 
-    async function signInWithOAuth(provider: "google" | "github"): Promise<void> {
-        if (!supabase) throw new Error("Supabase is not configured");
-        const { error } = await supabase.auth.signInWithOAuth({ provider, options: { redirectTo: window.location.href } });
-        if (error) throw error;
+  /** Claims a username for the signed-in user (first login), or renames it later. */
+  async function claimUsername(username: string): Promise<{ ok: boolean; error?: string }> {
+    if (!API_URL) return { ok: false, error: "API is not configured" };
+    if (!user()) return { ok: false, error: "Not signed in" };
+    try {
+      const updated = await apiRequest<Profile>("/api/me/username", {
+        method: "PUT",
+        body: { username },
+        auth: true,
+      });
+      setProfile(updated);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
+  }
 
-    async function signOut(): Promise<void> {
-        if (!supabase) return;
-        await supabase.auth.signOut();
-    }
-
-    /** Claims a username for the signed-in user (first login), or renames it later. */
-    async function claimUsername(username: string): Promise<{ ok: boolean; error?: string }> {
-        if (!supabase) return { ok: false, error: "Supabase is not configured" };
-        const uid = user()?.id;
-        if (!uid) return { ok: false, error: "Not signed in" };
-        const { error } = await supabase.from("profiles").upsert({ id: uid, username });
-        if (error) return { ok: false, error: error.message };
-        await loadProfile(uid);
-        return { ok: true };
-    }
-
-    return { session, user, profile, ready, signUpWithPassword, signInWithPassword, signInWithOAuth, signOut, claimUsername };
+  return {
+    user,
+    profile,
+    ready,
+    signUpWithPassword,
+    signInWithPassword,
+    exchangeOAuthCode,
+    fetchProviders,
+    signInWithOAuth,
+    signOut,
+    claimUsername,
+  };
 }
 
 export const auth = createRoot(createAuthStore);
