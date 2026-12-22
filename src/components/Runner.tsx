@@ -19,6 +19,8 @@ export interface RunResult {
   metrics: Metrics;
   charStats: Record<string, CharStat>;
   bigramMisses: Record<string, number>;
+  /** Characters typed in the run (joined across steps). */
+  typed: string;
 }
 
 interface RunnerProps {
@@ -26,6 +28,8 @@ interface RunnerProps {
   exercises: Exercise[];
   visibility: Visibility;
   onComplete: (r: RunResult) => void;
+  /** Optional custom handler for Esc restart (e.g. starting a fresh ranked test). */
+  onRestart?: () => void;
   /** Timed run: ends this long after the first key; score is correct words per minute. */
   timeLimitMs?: number;
   /** Limit the text to this many visible lines (for long timed passages). */
@@ -59,6 +63,7 @@ export default function Runner(props: RunnerProps) {
   let stepTimer: number | undefined;
   /** Correct words from finished steps, for timed runs. */
   let wordsDone = 0;
+  let typedParts: string[] = [];
   let ended = false;
 
   const exercise = () => props.exercises[step()];
@@ -139,6 +144,7 @@ export default function Runner(props: RunnerProps) {
     charStats = mergeCharStats(charStats, s.charStats);
     for (const [bg, n] of Object.entries(s.bigramMisses)) bigrams[bg] = (bigrams[bg] ?? 0) + n;
     wordsDone += correctWords(s);
+    typedParts.push(s.typed.slice(0, s.pos).join(""));
     const all = [...done(), m];
     setDone(all);
     if (!timeUp && step() + 1 < props.exercises.length) {
@@ -148,7 +154,8 @@ export default function Runner(props: RunnerProps) {
     ended = true;
     const total = combine(all);
     if (props.timeLimitMs) total.wpm = total.durationMs > 0 ? wordsDone / (total.durationMs / 60000) : 0;
-    stepTimer = window.setTimeout(() => props.onComplete({ metrics: total, charStats, bigramMisses: bigrams }), STEP_PAUSE_MS);
+    const typed = typedParts.join(" ");
+    stepTimer = window.setTimeout(() => props.onComplete({ metrics: total, charStats, bigramMisses: bigrams, typed }), STEP_PAUSE_MS);
   };
 
   const checkTime = (at: number) => {
@@ -170,7 +177,10 @@ export default function Runner(props: RunnerProps) {
     if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
     if (ended) return;
     if (e.key === "Escape") {
-      if (!isFinished(session())) startStep(step());
+      if (!isFinished(session())) {
+        if (props.onRestart) props.onRestart();
+        else startStep(step());
+      }
       return;
     }
     if (e.metaKey || (e.ctrlKey && !e.altKey)) return;
@@ -257,9 +267,9 @@ export default function Runner(props: RunnerProps) {
   const progress = () => (session().chars.length ? (session().pos / session().chars.length) * 100 : 0);
 
   return (
-    <div class="flex flex-col gap-4">
+    <div class="runner flex flex-col gap-4" classList={{ writing: typing() && focused() && now() - lastActivity() < 2500 }}>
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-1.5">
+        <div class="steps flex flex-wrap items-center gap-1.5">
           <For each={props.exercises}>
             {(ex, i) => (
               <span
@@ -276,7 +286,7 @@ export default function Runner(props: RunnerProps) {
             )}
           </For>
         </div>
-        <div class="flex items-center gap-5 font-mono text-sm tabular-nums">
+        <div class="readings flex items-center gap-5 font-mono text-sm tabular-nums">
           <Show
             when={props.timeLimitMs}
             fallback={
@@ -337,8 +347,8 @@ export default function Runner(props: RunnerProps) {
         </div>
       </Show>
 
-      <div class="relative overflow-hidden rounded-2xl border border-slate-200 bg-white px-5 py-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:px-10 sm:py-10">
-        <div class="absolute inset-x-0 top-0 h-1 bg-slate-100 dark:bg-slate-800">
+      <div class="sheet relative overflow-hidden rounded-2xl border border-slate-200 bg-white px-5 py-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:px-10 sm:py-10">
+        <div class="meter absolute inset-x-0 top-0 h-1 bg-slate-100 dark:bg-slate-800" role="progressbar" aria-label={t(`exercise.${exercise().kind}`)} aria-valuenow={Math.round(progress())}>
           <div class="h-full bg-indigo-500 transition-[width] duration-150" style={{ width: `${progress()}%` }} />
         </div>
         <div class="relative">
@@ -352,17 +362,17 @@ export default function Runner(props: RunnerProps) {
           </Show>
         </div>
         <div class="mt-5 flex min-h-6 flex-wrap items-center justify-between gap-2 text-sm">
-          <span class="text-slate-500 dark:text-slate-400">
+          <span class="prompt text-slate-500 dark:text-slate-400">
             <Show when={session().startedAt === null} fallback={<Show when={hintActive()}>{instruction()}</Show>}>
-              {t("lesson.start")} · <span class="text-slate-400">{instruction()}</span>
+              {instruction() || t("lesson.start")}
             </Show>
           </span>
-          <span class="hidden text-xs text-slate-400 sm:inline">{t("lesson.restartHint")}</span>
+          <span class="hidden text-xs text-slate-500 dark:text-slate-400 sm:inline">{t("lesson.restartHint")}</span>
         </div>
       </div>
 
-      <div class="grid items-end gap-3" classList={{ "lg:grid-cols-[1fr_240px]": settings.showHands }}>
-        <div class="transition-opacity duration-300" classList={{ "opacity-0 pointer-events-none": visibility() === "hidden" && !hintActive() }}>
+      <div class="guide grid min-w-0 items-center gap-3" classList={{ "lg:grid-cols-[1fr_240px]": settings.showHands }}>
+        <div class="min-w-0 transition-opacity duration-300" classList={{ "opacity-0 pointer-events-none": visibility() === "hidden" && !hintActive() }}>
           <Keyboard
             layout={props.layout}
             highlight={highlight()}
@@ -372,7 +382,7 @@ export default function Runner(props: RunnerProps) {
           />
         </div>
         <Show when={settings.showHands}>
-          <Hands active={activeFingers()} class="mx-auto hidden w-full max-w-[240px] lg:block" />
+          <Hands active={activeFingers()} class="hands mx-auto hidden w-full max-w-[240px] lg:block" />
         </Show>
       </div>
     </div>
