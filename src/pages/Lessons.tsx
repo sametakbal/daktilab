@@ -1,104 +1,103 @@
 import { A } from "@solidjs/router";
-import { createMemo, For, Show } from "solid-js";
-import { curriculum } from "../curriculum/generator";
+import { createMemo, createSignal, For, Show } from "solid-js";
+import { curriculum, type Stage } from "../curriculum/generator";
 import { t } from "../i18n";
 import { LAYOUT_IDS, LAYOUTS } from "../layouts";
 import { lessonTitle, pct, round } from "../lib/format";
+import Icon from "../components/Icon";
 import Stars from "../components/Stars";
-import { Segmented } from "../components/ui";
-import { isUnlocked, layoutProgress, nextLesson } from "../store/progress";
+import { isUnlocked, layoutProgress, nextLesson, PASS_ACCURACY } from "../store/progress";
 import { setSettings, settings } from "../store/settings";
 
 export default function Lessons() {
   const layout = () => LAYOUTS[settings.layout];
   const stages = createMemo(() => curriculum(layout()));
   const records = () => layoutProgress(settings.layout).lessons;
-  const next = () => nextLesson(settings.layout);
+  const next = createMemo(() => nextLesson(settings.layout));
   const total = () => stages().reduce((a, s) => a + s.lessons.length, 0);
-  const done = () => stages().reduce((a, s) => a + s.lessons.filter((l) => (records()[l.id]?.stars ?? 0) > 0).length, 0);
+  const passed = (stage: Stage) => stage.lessons.filter(l => records()[l.id]?.stars > 0).length;
+  const done = () => stages().reduce((a, s) => a + passed(s), 0);
+  const [selection, select] = createSignal<Stage>();
+  const current = createMemo(() => {
+    const stage = selection();
+    return stage && stages().includes(stage) ? stage : stages()[next().stageIndex];
+  });
 
   return (
-    <div class="flex flex-col gap-8">
-      <div class="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 class="text-3xl font-extrabold tracking-tight">{t("lessons.title")}</h1>
-          <p class="mt-1 text-slate-500 dark:text-slate-400">{t("lessons.progress", { done: done(), total: total() })}</p>
+    <div class="journey">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <h1 class="text-3xl font-extrabold tracking-tight sm:text-4xl">{t("home.course")}</h1>
+        <div class="course-progress">
+          <span>{done() === total() ? t("home.complete") : t("lessons.progress", { done: done(), total: total() })}</span>
+          <div><div style={{ width: `${100 * done() / total()}%` }}/></div>
         </div>
-        <Segmented value={settings.layout} options={LAYOUT_IDS.map((id) => ({ value: id, label: t(`layouts.${id}`) }))} onChange={(v) => setSettings("layout", v)} />
       </div>
-
-      <For each={stages()}>
-        {(stage) => {
-          const stageDone = () => stage.lessons.filter((l) => (records()[l.id]?.stars ?? 0) > 0).length;
-          return (
-            <section>
-              <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-                <div>
-                  <h2 class="text-lg font-bold">
-                    <span class="mr-2 text-slate-400">{stage.index + 1}.</span>
-                    {t(`stages.${stage.key}.title`)}
-                  </h2>
-                  <p class="text-sm text-slate-500 dark:text-slate-400">{t(`stages.${stage.key}.desc`)}</p>
-                </div>
-                <div class="flex items-center gap-2 text-xs text-slate-500">
-                  <div class="h-1.5 w-28 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                    <div class="h-full bg-emerald-500" style={{ width: `${(stageDone() / stage.lessons.length) * 100}%` }} />
-                  </div>
-                  {stageDone()}/{stage.lessons.length}
-                </div>
+      <div class="course">
+        <aside>
+          <div class="stage-list">
+            <For each={stages()}>{stage =>
+              <button classList={{ selected: current() === stage }} aria-pressed={current() === stage} onClick={() => select(stage)}>
+                <span classList={{ passed: passed(stage) === stage.lessons.length }}>
+                  {passed(stage) === stage.lessons.length ? <Icon name="check"/> : stage.index + 1}
+                </span>
+                {t(`stages.${stage.key}.title`)}
+                <small>{passed(stage)}/{stage.lessons.length}</small>
+              </button>}
+            </For>
+          </div>
+          <select class="stage-select" aria-label={t("home.stage")} value={current().index}
+            onChange={e => select(stages()[Number(e.currentTarget.value)])}>
+            <For each={stages()}>{stage =>
+              <option value={stage.index}>{stage.index + 1}. {t(`stages.${stage.key}.title`)} ({passed(stage)}/{stage.lessons.length})</option>}
+            </For>
+          </select>
+          <label class="secondary-action mt-4 text-sm">
+            <Icon name="keyboard"/>
+            <select aria-label={t("lessons.layout")} value={settings.layout}
+              onChange={e => setSettings("layout", e.currentTarget.value as (typeof LAYOUT_IDS)[number])}>
+              <For each={LAYOUT_IDS}>{id => <option value={id}>{t(`layouts.${id}`)}</option>}</For>
+            </select>
+          </label>
+        </aside>
+        <section>
+          <div class="stage-intro">
+            <span>{t("home.stage")} {current().index + 1}</span>
+            <h2>{t(`stages.${current().key}.title`)}</h2>
+            <p>{t(`stages.${current().key}.desc`)}</p>
+          </div>
+          <For each={current().lessons}>{lesson => {
+            const record = () => records()[lesson.id];
+            const active = () => next().id === lesson.id && !record()?.stars;
+            const open = () => isUnlocked(settings.layout, lesson, settings.unlockAll);
+            const content = () => <>
+              <span class="step-number" classList={{ passed: !!record()?.stars }}>
+                {record()?.stars ? <Icon name="check"/> : `${lesson.stageIndex + 1}.${lesson.number}`}
+              </span>
+              <div class="flex-1">
+                <Show when={active()}><small>{t("home.current")}</small></Show>
+                <h3>{lessonTitle(layout(), lesson)}</h3>
+                <Show when={record()} fallback={<Show when={open()}><p>{t("lesson.target", { wpm: lesson.targetWpm, acc: PASS_ACCURACY })}</p></Show>}>
+                  {r => <p>{round(r().bestWpm)} {t("metrics.wpm")} · {pct(r().bestAcc)}</p>}
+                </Show>
               </div>
-              <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <For each={stage.lessons}>
-                  {(lesson) => {
-                    const rec = () => records()[lesson.id];
-                    const open = () => isUnlocked(settings.layout, lesson, settings.unlockAll);
-                    const body = () => (
-                      <>
-                        <div class="flex items-start justify-between gap-2">
-                          <span class="text-xs font-semibold text-slate-400">
-                            {stage.index + 1}.{lesson.number}
-                          </span>
-                          <Show when={open()} fallback={<span aria-label="locked">🔒</span>}>
-                            <Stars count={rec()?.stars ?? 0} />
-                          </Show>
-                        </div>
-                        <div class="mt-2 font-semibold leading-snug">{lessonTitle(layout(), lesson)}</div>
-                        <div class="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                          <Show when={rec()} fallback={t("lesson.target", { wpm: lesson.targetWpm, acc: 94 })}>
-                            {(r) => `${round(r().bestWpm)} ${t("metrics.wpm")} · ${pct(r().bestAcc)}`}
-                          </Show>
-                        </div>
-                      </>
-                    );
-                    return (
-                      <Show
-                        when={open()}
-                        fallback={
-                          <div title={t("lesson.locked")} class="rounded-xl border border-dashed border-slate-200 p-4 opacity-60 dark:border-slate-800">
-                            {body()}
-                          </div>
-                        }
-                      >
-                        <A
-                          href={`/lesson/${lesson.id}`}
-                          classList={{
-                            "rounded-xl border p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md": true,
-                            "border-emerald-200 bg-emerald-50/60 dark:border-emerald-500/30 dark:bg-emerald-500/5": (rec()?.stars ?? 0) > 0,
-                            "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900": !rec()?.stars && next().id !== lesson.id,
-                            "border-indigo-300 bg-white ring-2 ring-indigo-500/30 dark:border-indigo-500/50 dark:bg-slate-900": next().id === lesson.id && !rec()?.stars,
-                          }}
-                        >
-                          {body()}
-                        </A>
-                      </Show>
-                    );
-                  }}
-                </For>
-              </div>
-            </section>
-          );
-        }}
-      </For>
+              <Show when={open()} fallback={<Icon name="lock" size={17}/>}>
+                <Show when={!!record()?.stars}><Stars count={record()!.stars}/></Show>
+                <span classList={{ action: active() }}>
+                  <Show when={active()}>{t(done() || record() ? "home.continue" : "home.start")}</Show><Icon name="arrow" size={18}/>
+                </span>
+              </Show>
+            </>;
+            return (
+              <Show when={open()} fallback={<div class="unit locked" title={t("lesson.locked")}>{content()}</div>}>
+                <A href={`/lesson/${lesson.id}`} class="unit" classList={{ active: active() }}>{content()}</A>
+              </Show>
+            );
+          }}</For>
+          <Show when={!isUnlocked(settings.layout, current().lessons[0], settings.unlockAll)}>
+            <button class="secondary-action mt-5" onClick={() => select(undefined)}>← {t("home.current")}</button>
+          </Show>
+        </section>
+      </div>
     </div>
   );
 }

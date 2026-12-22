@@ -5,6 +5,7 @@ import type { Metrics } from "../engine/metrics";
 import type { CharStat } from "../engine/session";
 import { LAYOUTS } from "../layouts";
 import type { LayoutId } from "../layouts/types";
+import type { Lang } from "./settings";
 import { createPersistentStore } from "./persist";
 
 export interface LessonRecord {
@@ -28,8 +29,9 @@ export interface LayoutProgress {
 export interface HistoryEntry {
   at: number;
   layout: LayoutId;
-  /** Lesson id, or "practice". */
+  /** Lesson id, "practice" (including legacy tests), or "test". */
   lesson: string;
+  testLang?: Lang;
   wpm: number;
   acc: number;
   ms: number;
@@ -72,6 +74,7 @@ export function starsFor(m: Pick<Metrics, "wpm" | "accuracy">, targetWpm: number
 export interface RecordInput {
   layout: LayoutId;
   lesson: Lesson | null;
+  testLang?: Lang;
   metrics: Metrics;
   charStats: Record<string, CharStat>;
   bigramMisses: Record<string, number>;
@@ -83,7 +86,7 @@ export interface RecordOutcome {
   newBest: boolean;
 }
 
-export function recordResult({ layout, lesson, metrics, charStats, bigramMisses }: RecordInput): RecordOutcome {
+export function recordResult({ layout, lesson, testLang, metrics, charStats, bigramMisses }: RecordInput): RecordOutcome {
   const now = Date.now();
   const prev = lesson ? layoutProgress(layout).lessons[lesson.id] : undefined;
   const stars = lesson ? starsFor(metrics, lesson.targetWpm) : 0;
@@ -123,7 +126,8 @@ export function recordResult({ layout, lesson, metrics, charStats, bigramMisses 
       p.history.push({
         at: now,
         layout,
-        lesson: lesson?.id ?? "practice",
+        lesson: lesson?.id ?? (testLang ? "test" : "practice"),
+        ...(testLang ? { testLang } : {}),
         wpm: Math.round(metrics.wpm * 10) / 10,
         acc: Math.round(metrics.accuracy * 10) / 10,
         ms: Math.round(metrics.durationMs),

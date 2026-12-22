@@ -5,6 +5,7 @@ import { t } from "../i18n";
 import type { Layout } from "../layouts/types";
 import { formatDuration, keyName, pct, round } from "../lib/format";
 import { PASS_ACCURACY } from "../store/progress";
+import Icon from "./Icon";
 import Stars from "./Stars";
 
 interface ResultCardProps {
@@ -26,61 +27,56 @@ export default function ResultCard(props: ResultCardProps) {
       .sort((a, b) => b[1].misses - a[1].misses)
       .slice(0, 5);
 
-  const stat = (label: string, value: string) => (
-    <div class="rounded-xl bg-slate-50 px-4 py-3 dark:bg-slate-800/60">
-      <div class="font-mono text-2xl font-semibold tabular-nums">{value}</div>
-      <div class="text-xs text-slate-500 dark:text-slate-400">{label}</div>
+  const goal = (label: string, value: number, target: number, suffix = "") => (
+    <div class="goal" classList={{ achieved: value >= target }}>
+      <div class="flex items-center justify-between gap-2">
+        {label}
+        <span>{t("training.target")} {target}{suffix}</span>
+      </div>
+      <strong>{Math.floor(value)}{suffix} {value >= target && <Icon name="check"/>}</strong>
+      <div class="track"><div style={{ width: `${Math.min(100, value / target * 100)}%` }}/></div>
     </div>
   );
 
   return (
-    <div class="mx-auto max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-10">
-      <Show when={props.lesson}>
-        {(l) => (
-          <div class="mb-3 flex justify-center">
-            <Stars count={l().stars} size="lg" animate />
-          </div>
-        )}
+    <section class="surface outcome">
+      <Show when={props.lesson} fallback={<div class="result-symbol"><Icon name={props.scoreLabel ? "speed" : "check"} size={32}/></div>}>
+        {l => <div class="flex justify-center"><Stars count={l().stars} size="lg" animate /></div>}
       </Show>
-      <h2 class="text-2xl font-bold">{passed() ? t("result.passed") : t("result.failed")}</h2>
-      <div class="mt-2 flex flex-wrap justify-center gap-2 text-sm">
-        <Show when={props.lesson?.newBest}>
-          <span class="rounded-full bg-amber-100 px-3 py-0.5 font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">🏆 {t("result.newBest")}</span>
-        </Show>
-        <Show when={props.lesson?.unlocked}>
-          <span class="rounded-full bg-emerald-100 px-3 py-0.5 font-medium text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">🔓 {t("result.unlocked")}</span>
-        </Show>
+      <h2>{t(props.lesson ? passed() ? "result.passed" : "result.failed" : props.scoreLabel ? "training.testDone" : "training.practiceDone")}</h2>
+      <div class="badges">
+        <Show when={props.lesson?.newBest}><span>{t("result.newBest")}</span></Show>
+        <Show when={props.lesson?.unlocked}><span>{t("result.unlocked")}</span></Show>
       </div>
       <Show when={props.lesson && !passed()}>
-        <p class="mx-auto mt-3 max-w-md text-sm text-slate-600 dark:text-slate-400">
-          {t("result.failedHint", { acc: PASS_ACCURACY, wpm: props.lesson!.targetWpm })}
-        </p>
+        <p class="caption">{t("result.failedHint", { acc: PASS_ACCURACY, wpm: props.lesson!.targetWpm })}</p>
       </Show>
-
-      <div class="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {stat(props.scoreLabel ?? t("metrics.wpm"), String(round(props.metrics.wpm)))}
-        {stat(t("metrics.accuracy"), pct(props.metrics.accuracy))}
-        {stat(t("metrics.time"), formatDuration(props.metrics.durationMs))}
-        {stat(t("metrics.errors"), String(props.metrics.errors))}
+      <div class="goal-pair">
+        <Show when={props.lesson} fallback={
+          <>
+            <div>{props.scoreLabel ?? t("metrics.wpmLong")}<strong>{round(props.metrics.wpm)}</strong></div>
+            <div>{t("metrics.accuracy")}<strong>{pct(props.metrics.accuracy)}</strong></div>
+          </>
+        }>
+          {l => <>
+            {goal(t("metrics.wpm"), props.metrics.wpm, l().targetWpm)}
+            {goal(t("metrics.accuracy"), props.metrics.accuracy, PASS_ACCURACY, "%")}
+          </>}
+        </Show>
       </div>
-
-      <Show when={weakest().length > 0}>
-        <div class="mt-6">
-          <div class="mb-2 text-sm font-medium text-slate-600 dark:text-slate-400">{t("result.weakest")}</div>
-          <div class="flex flex-wrap justify-center gap-2">
-            <For each={weakest()}>
-              {([ch, s]) => (
-                <span class="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-mono text-sm dark:border-rose-500/30 dark:bg-rose-500/10">
-                  <span class="font-semibold">{keyName(props.layout, ch)}</span>
-                  <span class="text-rose-600 dark:text-rose-300">×{s.misses}</span>
-                </span>
-              )}
-            </For>
-          </div>
+      <div class="result-meta">
+        <span><Icon name="time" size={17}/>{t("metrics.time")} <b>{formatDuration(props.metrics.durationMs)}</b></span>
+        <span>{t("metrics.errors")} <b>{props.metrics.errors}</b></span>
+      </div>
+      <Show when={weakest().length}>
+        <div class="key-strip justify-center">
+          <span class="caption">{t("result.weakest")}</span>
+          <For each={weakest()}>{([ch, s]) =>
+            <kbd>{keyName(props.layout, ch)} <small>×{s.misses}</small></kbd>}
+          </For>
         </div>
       </Show>
-
-      <div class="mt-8 flex flex-wrap justify-center gap-3">{props.actions}</div>
-    </div>
+      <div class="result-actions">{props.actions}</div>
+    </section>
   );
 }

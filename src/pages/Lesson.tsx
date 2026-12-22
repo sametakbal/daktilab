@@ -81,8 +81,8 @@ function LessonRun(props: { lesson: Lesson }) {
   };
 
   return (
-    <div class="flex flex-col gap-6">
-      <div class="flex flex-wrap items-end justify-between gap-3">
+    <div class="studio flex flex-col gap-6">
+      <div class="studio-title flex flex-wrap items-end justify-between gap-3">
         <div>
           <A href="/lessons" class="text-sm text-slate-500 hover:text-indigo-600 dark:text-slate-400">
             ← {t(`stages.${props.lesson.stage}.title`)} · {props.lesson.stageIndex + 1}.{props.lesson.number}

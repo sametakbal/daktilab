@@ -14,7 +14,7 @@ const SHAPES: Shape[] = [
   { x: 42, y: 20, h: 84 },
   { x: 70, y: 8, h: 96 },
   { x: 98, y: 22, h: 82 },
-  { x: 132, y: 82, h: 52, rotate: -38 },
+  { x: 100, y: 69, h: 61, rotate: 38 },
 ];
 
 const LEFT: Finger[] = ["lp", "lr", "lm", "li", "th"];
@@ -23,7 +23,7 @@ const RIGHT: Finger[] = ["rp", "rr", "rm", "ri", "th"];
 export default function Hands(props: { active: Set<Finger>; class?: string }) {
   const hand = (fingers: Finger[], mirror: boolean) => (
     <g transform={mirror ? "translate(330 0) scale(-1 1)" : undefined}>
-      <rect x="12" y="92" width="116" height="54" rx="24" class="fill-slate-200 dark:fill-slate-800" />
+      <path d="M14 84Q12 118 32 135L35 150H103L108 137Q124 122 124 84Z" class="fill-slate-200 dark:fill-slate-800" />
       <For each={SHAPES}>
         {(s, i) => {
           const f = fingers[i()];
@@ -39,7 +39,7 @@ export default function Hands(props: { active: Set<Finger>; class?: string }) {
                 style={{ fill: on() ? `var(--f-${f})` : undefined, transition: "fill 120ms" }}
                 class={on() ? "" : "fill-slate-200 dark:fill-slate-800"}
               />
-              <circle cx={s.x + 13} cy={s.y + 13} r="5" style={{ fill: `var(--f-${f})`, opacity: on() ? 0 : 0.8 }} />
+              <circle cx={s.x + 13} cy={s.y + 13} r={on() ? 6 : 4} style={{ fill: `var(--f-${f})`, opacity: on() ? 1 : 0.8, stroke: on() ? "white" : "none", "stroke-width": 2 }} />
             </g>
           );
         }}

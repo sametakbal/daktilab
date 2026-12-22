@@ -25,7 +25,7 @@ export interface KeyboardProps {
 }
 
 /** Sequential single-hue scale: light (few errors) → deep rose (many). */
-const heatColor = (v: number) => `color-mix(in oklab, #e11d48 ${Math.round(12 + 88 * Math.min(1, v))}%, #f1f5f9)`;
+const heatColor = (v: number) => v === 0 ? "#a4ebda" : `color-mix(in oklab, #be123c ${Math.round(20 + 80 * Math.min(1, v))}%, #fff1f2)`;
 
 export default function Keyboard(props: KeyboardProps) {
   const rows = () => physicalRows(props.layout.iso);
@@ -58,8 +58,12 @@ export default function Keyboard(props: KeyboardProps) {
                   return (
                     <button
                       type="button"
+                      data-heat={heat()}
+                      data-lit={lit() || undefined}
+                      data-pressed={props.pressed === k.code || undefined}
                       tabIndex={canClick() ? 0 : -1}
                       disabled={!canClick()}
+                      aria-pressed={canClick() ? isSelected() : undefined}
                       onClick={() => canClick() && props.onKeyClick?.(k.code)}
                       title={props.titles?.[k.code]}
                       style={style()}
