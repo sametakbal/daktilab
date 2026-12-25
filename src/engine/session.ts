@@ -54,6 +54,14 @@ export function expectedChar(s: Session): string | undefined {
   return s.chars[s.pos];
 }
 
+/** Seamlessly appends newly fetched words to an active session (for progressive ranked chunks). */
+export function appendText(s: Session, more: string): Session {
+  const extra = Array.from(more.normalize("NFC"));
+  if (extra.length === 0) return s;
+  const sep = s.chars.length > 0 && s.chars[s.chars.length - 1] !== " " ? [" "] : [];
+  return { ...s, chars: [...s.chars, ...sep, ...extra] };
+}
+
 function bump(stats: Record<string, CharStat>, ch: string, hit: boolean, latency: number | null): Record<string, CharStat> {
   const prev = stats[ch] ?? { hits: 0, misses: 0, latencySum: 0, latencyCount: 0 };
   const next: CharStat = hit

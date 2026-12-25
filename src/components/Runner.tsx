@@ -3,13 +3,14 @@ import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMo
 import type { Exercise } from "../curriculum/generator";
 import type { Visibility } from "../curriculum/stages";
 import { combine, correctWords, type Metrics, mergeCharStats, metrics } from "../engine/metrics";
-import { type CharStat, createSession, input, isFinished, type Session } from "../engine/session";
+import { appendText, type CharStat, createSession, type ErrorMode, input, isFinished, type Session } from "../engine/session";
 import { t } from "../i18n";
 import { strokeFor } from "../layouts";
 import { handOf, type Finger, type Layout, type LayoutId } from "../layouts/types";
 import { playError, playTick } from "../lib/audio";
 import { formatDuration, keyName, pct, round } from "../lib/format";
 import { type KeySample, suggestLayout } from "../lib/layoutDetect";
+import type { KeyEvent, RankedChunk } from "../lib/leaderboard";
 import { setSettings, settings } from "../store/settings";
 import Hands from "./Hands";
 import Keyboard from "./Keyboard";
@@ -21,6 +22,10 @@ export interface RunResult {
   bigramMisses: Record<string, number>;
   /** Characters typed in the run (joined across steps). */
   typed: string;
+  /** Keystroke telemetry recorded during the run (used for ranked server verification). */
+  events: KeyEvent[];
+  /** Error mode active during this run. */
+  errorMode: ErrorMode;
 }
 
 interface RunnerProps {
@@ -34,6 +39,12 @@ interface RunnerProps {
   timeLimitMs?: number;
   /** Limit the text to this many visible lines (for long timed passages). */
   lines?: number;
+  /** Ranked mode: enforces trusted input, disables blur pause, and streams telemetry. */
+  ranked?: boolean;
+  /** Fired once on the very first accepted keystroke. */
+  onFirstKey?: () => void;
+  /** Fetches additional passage words as the user nears the end of the current buffer. */
+  onNeedMore?: (typedChars: number) => Promise<RankedChunk | null>;
 }
 
 /** Pause before a hint appears, so the learner first tries to recall the key. */
@@ -65,6 +76,13 @@ export default function Runner(props: RunnerProps) {
   let wordsDone = 0;
   let typedParts: string[] = [];
   let ended = false;
+  const runErrorMode: ErrorMode = settings.errorMode;
+  const keyEvents: KeyEvent[] = [];
+  const openKeys = new Map<string, { idx: number; downAt: number }>();
+  let firstKeyAt: number | null = null;
+  let firstKeyFired = false;
+  let chunkLoading = false;
+  let chunksDone = false;
 
   const exercise = () => props.exercises[step()];
   const visibility = (): Visibility => {
@@ -155,7 +173,10 @@ export default function Runner(props: RunnerProps) {
     const total = combine(all);
     if (props.timeLimitMs) total.wpm = total.durationMs > 0 ? wordsDone / (total.durationMs / 60000) : 0;
     const typed = typedParts.join(" ");
-    stepTimer = window.setTimeout(() => props.onComplete({ metrics: total, charStats, bigramMisses: bigrams, typed }), STEP_PAUSE_MS);
+    stepTimer = window.setTimeout(
+      () => props.onComplete({ metrics: total, charStats, bigramMisses: bigrams, typed, events: keyEvents, errorMode: runErrorMode }),
+      STEP_PAUSE_MS,
+    );
   };
 
   const checkTime = (at: number) => {
@@ -172,6 +193,19 @@ export default function Runner(props: RunnerProps) {
     setMismatch(suggestLayout(settings.layout, samples));
   };
 
+  const maybeFetchMore = (pos: number, totalChars: number) => {
+    if (!props.onNeedMore || chunksDone || chunkLoading || totalChars - pos >= 140) return;
+    chunkLoading = true;
+    void props.onNeedMore(pos).then((chunk) => {
+      chunkLoading = false;
+      if (!chunk || ended) return;
+      if (chunk.text) setSession((s) => appendText(s, chunk.text));
+      if (chunk.done) chunksDone = true;
+    }).catch(() => {
+      chunkLoading = false;
+    });
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
     const target = e.target as HTMLElement | null;
     if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
@@ -183,6 +217,8 @@ export default function Runner(props: RunnerProps) {
       }
       return;
     }
+    if (props.ranked && !e.isTrusted) return;
+    if (props.ranked && e.repeat && e.key !== "Backspace") return;
     if (e.metaKey || (e.ctrlKey && !e.altKey)) return;
     if (typeof e.getModifierState === "function") setCapsLock(e.getModifierState("CapsLock"));
 
@@ -199,11 +235,29 @@ export default function Runner(props: RunnerProps) {
     const before = session();
     const next = input(before, key, at);
     if (next === before) return;
+
+    if (firstKeyAt === null) firstKeyAt = at;
+    if (!firstKeyFired) {
+      firstKeyFired = true;
+      props.onFirstKey?.();
+    }
+    const idx = keyEvents.length;
+    keyEvents.push({
+      t: Math.max(0, Math.round(at - firstKeyAt)),
+      d: 0,
+      k: key === "Backspace" ? "Backspace" : key.normalize("NFC"),
+      c: e.code || "",
+      tr: Boolean(e.isTrusted),
+    });
+    const keySlot = e.code || e.key;
+    openKeys.set(keySlot, { idx, downAt: at });
+
     batch(() => {
       setSession(next);
       setLastActivity(at);
       setNow(at);
     });
+    maybeFetchMore(next.pos, next.chars.length);
     if (key !== "Backspace") {
       const wrong = next.correctKeystrokes === before.correctKeystrokes;
       flash(e.code, wrong);
@@ -212,10 +266,20 @@ export default function Runner(props: RunnerProps) {
     if (isFinished(next)) finishStep(next);
   };
 
+  const onKeyUp = (e: KeyboardEvent) => {
+    const keySlot = e.code || e.key;
+    const entry = openKeys.get(keySlot);
+    if (!entry) return;
+    openKeys.delete(keySlot);
+    const hold = Math.max(1, Math.min(2500, Math.round(performance.now() - entry.downAt)));
+    keyEvents[entry.idx].d = hold;
+  };
+
   onMount(() => {
     (document.activeElement as HTMLElement | null)?.blur?.();
     window.addEventListener("keydown", onKeyDown);
-    // Time spent away from the window doesn't count: on return, shift the session's clock forward.
+    window.addEventListener("keyup", onKeyUp);
+    // Time spent away from the window doesn't count in practice; in ranked tests the clock keeps ticking.
     let blurredAt: number | null = null;
     const onBlur = () => {
       blurredAt = performance.now();
@@ -224,7 +288,7 @@ export default function Runner(props: RunnerProps) {
     const onFocus = () => {
       const at = performance.now();
       const s = session();
-      if (blurredAt !== null && s.startedAt !== null && !isFinished(s) && !ended) {
+      if (!props.ranked && blurredAt !== null && s.startedAt !== null && !isFinished(s) && !ended) {
         const away = at - blurredAt;
         setSession({ ...s, startedAt: s.startedAt + away, lastAt: s.lastAt === null ? null : s.lastAt + away });
       }
@@ -238,13 +302,14 @@ export default function Runner(props: RunnerProps) {
     window.addEventListener("focus", onFocus);
     window.addEventListener("blur", onBlur);
     const tick = window.setInterval(() => {
-      if (!focused()) return; // paused: the clock stays frozen until focus returns
+      if (!props.ranked && !focused()) return; // paused: the clock stays frozen until focus returns
       const at = performance.now();
       setNow(at);
       checkTime(at);
     }, 200);
     onCleanup(() => {
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("blur", onBlur);
       clearInterval(tick);

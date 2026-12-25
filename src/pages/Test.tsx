@@ -4,7 +4,7 @@ import { buildTest, type Exercise } from "../curriculum/generator";
 import { t } from "../i18n";
 import { LAYOUTS } from "../layouts";
 import { API_URL } from "../lib/api";
-import { fetchWpmLeaderboard, finishRankedTest, startRankedTest } from "../lib/leaderboard";
+import { beginRankedTest, fetchNextChunk, fetchWpmLeaderboard, finishRankedTest, startRankedTest } from "../lib/leaderboard";
 import { prefetchTestWords, takeTestWords } from "../lib/testWords";
 import Runner, { type RunResult } from "../components/Runner";
 import ResultCard from "../components/ResultCard";
@@ -84,8 +84,8 @@ export default function TestPage() {
     let finalResult = r;
     if (id) {
       try {
-        const score = await finishRankedTest(id, r.typed, r.metrics.accuracy);
-        finalResult = { ...r, metrics: { ...r.metrics, wpm: score } };
+        const verified = await finishRankedTest(id, r.errorMode, r.events);
+        finalResult = { ...r, metrics: { ...r.metrics, wpm: verified.score, accuracy: verified.accuracy } };
         setSubmitted(true);
         void refetch();
       } catch (err) {
@@ -120,7 +120,27 @@ export default function TestPage() {
 
       <Switch>
         <Match when={run()} keyed>
-          {(ex) => <Runner layout={layout()} exercises={ex} visibility="faded" onComplete={complete} onRestart={start} timeLimitMs={TEST_MS} lines={3} />}
+          {(ex) => (
+            <Runner
+              layout={layout()}
+              exercises={ex}
+              visibility="faded"
+              onComplete={complete}
+              onRestart={start}
+              timeLimitMs={TEST_MS}
+              lines={3}
+              ranked={Boolean(rankedId())}
+              onFirstKey={() => {
+                const id = rankedId();
+                if (id) void beginRankedTest(id).catch(() => {});
+              }}
+              onNeedMore={async (typedChars) => {
+                const id = rankedId();
+                if (!id) return null;
+                return fetchNextChunk(id, typedChars).catch(() => null);
+              }}
+            />
+          )}
         </Match>
         <Match when={saving()}><div role="status" class="surface text-center">{t("training.saving")}</div></Match>
         <Match when={result()}>
